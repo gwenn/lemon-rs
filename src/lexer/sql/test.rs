@@ -629,6 +629,11 @@ fn reserved_name() {
     );
     #[cfg(feature = "extra_checks")]
     expect_parser_err_msg(
+        b"CREATE INDEX x ON sqlite_x(a)",
+        "table sqlite_x may not be indexed",
+    );
+    #[cfg(feature = "extra_checks")]
+    expect_parser_err_msg(
         b"CREATE TRIGGER sqlite_x AFTER INSERT ON x BEGIN SELECT 1; END;",
         "object name reserved for internal use: sqlite_x",
     );
