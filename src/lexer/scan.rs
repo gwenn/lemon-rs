@@ -133,7 +133,8 @@ impl<S: Splitter> Scanner<S> {
         input: &'input [u8],
     ) -> ScanResult<'input, S::TokenType, S::Error> {
         if log_enabled!(target: "scanner", Debug) {
-            // `Pos::from` walks the input from its start: build it only when logged.
+            // `Pos::from` walks the input from its start: build it only when
+            // logged.
             let pos = Pos::from(input, self.offset);
             debug!(target: "scanner", "scan({})", pos);
         }

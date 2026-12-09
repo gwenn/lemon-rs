@@ -1401,6 +1401,14 @@ pub struct QualifiedName<'bump> {
     pub alias: Option<Name<'bump>>, // FIXME restrict alias usage (fullname vs xfullname)
 }
 
+impl<'bump> Deref for QualifiedName<'bump> {
+    type Target = Name<'bump>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.name
+    }
+}
+
 impl<'bump> QualifiedName<'bump> {
     /// Constructor
     pub fn single(name: Name<'bump>) -> Self {
