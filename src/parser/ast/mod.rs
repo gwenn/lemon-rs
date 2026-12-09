@@ -5,7 +5,7 @@ pub mod fmt;
 
 use std::num::ParseIntError;
 use std::ops::Deref;
-use std::str::{self, Bytes, FromStr as _};
+use std::str::{self, Bytes, FromStr as _, Utf8Error};
 
 use bumpalo::Bump;
 use bumpalo::collections::Vec;
@@ -326,7 +326,7 @@ impl<'bump> Stmt<'bump> {
                 return Err(custom_err!(
                     "target object/alias may not appear in FROM clause",
                 ));
-            }
+        }
         #[cfg(feature = "extra_checks")]
         if order_by.is_some() && limit.is_none() {
             return Err(custom_err!("ORDER BY without LIMIT on UPDATE"));
@@ -498,13 +498,13 @@ impl<'bump> Expr<'bump> {
     }
 
     /// Constructor
-    pub fn id(xt: YYCODETYPE, x: Token, b: &'bump Bump) -> Self {
-        Self::Id(Id::from_token(xt, x, b))
+    pub fn id(xt: YYCODETYPE, x: Token, b: &'bump Bump) -> Result<Self, Utf8Error> {
+        Ok(Self::Id(Id::from_token(xt, x, b)?))
     }
 
     /// Constructor
-    pub fn collate(x: Self, ct: YYCODETYPE, c: Token, b: &'bump Bump) -> Self {
-        Self::Collate(b.alloc(x), from_token(ct, c, b))
+    pub fn collate(x: Self, ct: YYCODETYPE, c: Token, b: &'bump Bump) -> Result<Self, Utf8Error> {
+        Ok(Self::Collate(b.alloc(x), from_token(ct, c, b)?))
     }
 
     /// Constructor
@@ -631,7 +631,7 @@ impl<'bump> Expr<'bump> {
             ));
         }
         Ok(Self::FunctionCall {
-            name: Id::from_token(xt, x, b),
+            name: Id::from_token(xt, x, b)?,
             distinctness,
             args: args.map(|a| a.into_bump_slice()),
             order_by,
@@ -1269,8 +1269,8 @@ pub struct Id<'bump>(pub &'bump str);
 
 impl<'bump> Id<'bump> {
     /// Constructor
-    pub fn from_token(ty: YYCODETYPE, token: Token, b: &'bump Bump) -> Self {
-        Self(from_token(ty, token, b))
+    pub fn from_token(ty: YYCODETYPE, token: Token, b: &'bump Bump) -> Result<Self, Utf8Error> {
+        Ok(Self(from_token(ty, token, b)?))
     }
 }
 
@@ -1305,8 +1305,8 @@ pub(crate) fn unquote(s: &str) -> (&str, u8) {
 
 impl<'bump> Name<'bump> {
     /// Constructor
-    pub fn from_token(ty: YYCODETYPE, token: Token, b: &'bump Bump) -> Self {
-        Self(from_token(ty, token, b))
+    pub fn from_token(ty: YYCODETYPE, token: Token, b: &'bump Bump) -> Result<Self, Utf8Error> {
+        Ok(Self(from_token(ty, token, b)?))
     }
 
     fn as_bytes(&self) -> QuotedIterator<'_> {
@@ -1399,6 +1399,14 @@ pub struct QualifiedName<'bump> {
     pub name: Name<'bump>,
     /// alias
     pub alias: Option<Name<'bump>>, // FIXME restrict alias usage (fullname vs xfullname)
+}
+
+impl<'bump> Deref for QualifiedName<'bump> {
+    type Target = Name<'bump>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.name
+    }
 }
 
 impl<'bump> QualifiedName<'bump> {
@@ -1572,6 +1580,16 @@ impl<'bump> CreateTableBody<'bump> {
             if col.flags.contains(ColFlags::PRIMKEY) {
                 flags |= TabFlags::HasPrimaryKey;
             }
+            for c in col.constraints {
+                if let ColumnConstraint::PrimaryKey {
+                    auto_increment: true,
+                    ..
+                } = c.constraint
+                {
+                    flags |= TabFlags::Autoincrement;
+                    break;
+                }
+            }
         }
         if let Some(ref constraints) = constraints {
             for c in constraints {
@@ -1679,8 +1697,8 @@ impl<'bump> ColumnDefinition<'bump> {
                         },
                     ..
                 } => {
-                    // The child table may reference the primary key of the parent without
-                    // specifying the primary key column
+                    // The child table may reference the primary key of the
+                    // parent without specifying the primary key column
                     if columns.as_ref().map_or(0, |cs| cs.len()) > 1 {
                         return Err(custom_err!(
                             "foreign key on {} should reference only one column of table {}",

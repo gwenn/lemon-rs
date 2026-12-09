@@ -99,6 +99,9 @@ impl Stmt<'_> {
     /// check for extra rules
     pub fn check(&self) -> Result<(), ParserError> {
         match self {
+            Self::AlterTable(old_name, ..) if old_name.is_reserved() => {
+                Err(custom_err!("table {} may not be altered", old_name))
+            }
             Self::AlterTable(old_name, AlterTableBody::RenameTo(new_name)) => {
                 if *new_name == old_name.name {
                     return Err(custom_err!(
@@ -106,6 +109,7 @@ impl Stmt<'_> {
                         new_name
                     ));
                 }
+                check_reserved_name(new_name)?;
                 Ok(())
             }
             Self::AlterTable(.., AlterTableBody::AddColumn(cd)) => {
@@ -116,7 +120,15 @@ impl Stmt<'_> {
                 }
                 Ok(())
             }
-            Self::CreateIndex { idx_name, .. } => check_reserved_name(idx_name),
+            Self::CreateIndex {
+                idx_name, tbl_name, ..
+            } => {
+                check_reserved_name(idx_name)?;
+                if tbl_name.is_reserved() {
+                    return Err(custom_err!("table {} may not be indexed", tbl_name));
+                }
+                Ok(())
+            }
             Self::CreateTable {
                 temporary,
                 tbl_name,
@@ -124,22 +136,36 @@ impl Stmt<'_> {
                 ..
             } => {
                 check_reserved_name(tbl_name)?;
-                if *temporary
-                    && let Some(ref db_name) = tbl_name.db_name
-                    && db_name != "TEMP"
-                {
-                    return Err(custom_err!("temporary table name must be unqualified"));
-                }
+                check_temporary_name(*temporary, tbl_name)?;
                 body.check(tbl_name)
             }
-            Self::CreateTrigger { trigger_name, .. } => check_reserved_name(trigger_name),
+            Self::CreateTrigger {
+                temporary,
+                trigger_name,
+                tbl_name,
+                ..
+            } => {
+                if *temporary && trigger_name.db_name.is_some() {
+                    return Err(custom_err!("temporary trigger may not have qualified name"));
+                }
+                check_reserved_name(trigger_name)?;
+                if tbl_name.is_reserved() {
+                    return Err(custom_err!("cannot create trigger on system table"));
+                }
+                // TODO qualified table names are not allowed on INSERT, UPDATE,
+                // and DELETE statements within triggers
+                Ok(())
+            }
             Self::CreateView {
+                temporary,
                 view_name,
                 columns: Some(columns),
                 select,
                 ..
             } => {
                 check_reserved_name(view_name)?;
+                check_temporary_name(*temporary, view_name)?;
+                // TODO view x cannot reference objects in database y
                 // SQLite3 engine renames duplicates:
                 for (i, c) in columns.iter().enumerate() {
                     for o in &columns[i + 1..] {
@@ -184,12 +210,21 @@ impl Stmt<'_> {
     }
 }
 
-fn check_reserved_name(name: &QualifiedName) -> Result<(), ParserError> {
-    if name.name.is_reserved() {
+fn check_reserved_name(name: &Name) -> Result<(), ParserError> {
+    if name.is_reserved() {
         return Err(custom_err!(
             "object name reserved for internal use: {}",
-            name.name
+            name
         ));
+    }
+    Ok(())
+}
+fn check_temporary_name(temporary: bool, tbl_name: &QualifiedName) -> Result<(), ParserError> {
+    if temporary
+        && let Some(ref db_name) = tbl_name.db_name
+        && db_name != "TEMP"
+    {
+        return Err(custom_err!("temporary table name must be unqualified"));
     }
     Ok(())
 }
@@ -203,10 +238,21 @@ impl CreateTableBody<'_> {
             flags,
         } = self
         {
+            if flags.contains(TabFlags::Autoincrement) && flags.contains(TabFlags::WithoutRowid) {
+                return Err(custom_err!(
+                    "AUTOINCREMENT not allowed on WITHOUT ROWID tables"
+                ));
+            }
             let mut generated_count = 0;
             for c in columns {
                 if c.flags.intersects(ColFlags::GENERATED) {
                     generated_count += 1;
+                    if c.constraints
+                        .iter()
+                        .any(|nc| matches!(nc.constraint, ColumnConstraint::Default(..)))
+                    {
+                        return Err(custom_err!("cannot use DEFAULT on a generated column"));
+                    }
                 }
             }
             if generated_count == columns.len() {
@@ -230,7 +276,8 @@ impl CreateTableBody<'_> {
                         // FIXME unquote
                         Some(Type { name, .. }) => {
                             let name = unquote(name).0;
-                            // The datatype must be one of following: INT INTEGER REAL TEXT BLOB ANY
+                            // The datatype must be one of following:
+                            // INT INTEGER REAL TEXT BLOB ANY
                             if !(name.eq_ignore_ascii_case("INT")
                                 || name.eq_ignore_ascii_case("INTEGER")
                                 || name.eq_ignore_ascii_case("REAL")
@@ -247,8 +294,9 @@ impl CreateTableBody<'_> {
                             }
                         }
                         _ => {
-                            // Every column definition must specify a datatype for that column. The
-                            // freedom to specify a column without a datatype is removed.
+                            // Every column definition must specify a datatype
+                            // for that column. The freedom to specify a column
+                            // without a datatype is removed.
                             return Err(custom_err!(
                                 "missing datatype for {}.{}",
                                 tbl_name,

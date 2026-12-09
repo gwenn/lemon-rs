@@ -162,7 +162,8 @@ impl<'input> FallibleIterator for Parser<'input> {
     type Item = Cmd<'input>;
 
     fn next(&mut self) -> Result<Option<Cmd<'input>>, Error> {
-        //print!("line: {}, column: {}: ", self.scanner.line(), self.scanner.column());
+        //print!("line: {}, column: {}: ", self.scanner.line(),
+        // self.scanner.column());
         self.parser.ctx.reset();
         let mut last_token_parsed = TK_EOF;
         let offset;

@@ -15,6 +15,7 @@ mod cte;
 mod delete;
 mod expr;
 mod insert;
+mod limit;
 mod placeholders;
 mod select;
 mod update;
@@ -103,6 +104,11 @@ fn reserved_name() {
     expect_parser_err_msg(
         b"CREATE INDEX sqlite_x ON x(a)",
         "object name reserved for internal use: sqlite_x",
+    );
+    #[cfg(feature = "extra_checks")]
+    expect_parser_err_msg(
+        b"CREATE INDEX x ON sqlite_x(a)",
+        "table sqlite_x may not be indexed",
     );
     #[cfg(feature = "extra_checks")]
     expect_parser_err_msg(
